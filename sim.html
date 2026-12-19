@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>热点雷达 · 模拟买入</title>
+<style>
+:root{--ink:#212529;--mute:#6c757d;--line:#dee2e6;--bg:#fff;--card:#f8f9fa;--up:#c92a2a;--dn:#2b8a3e}
+@media(prefers-color-scheme:dark){:root{--ink:#e9ecef;--mute:#adb5bd;--line:#343a40;--bg:#111418;--card:#1a1e23}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"PingFang SC","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:1.6}
+.wrap{max-width:980px;margin:0 auto;padding:20px 16px}h1{font-size:22px;margin:0}h2{font-size:17px;margin:22px 0 6px;border-bottom:2px solid var(--ink);padding-bottom:3px}
+.sub,.note{color:var(--mute);font-size:12.5px}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0}
+.c{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px}.c .k{font-size:12px;color:var(--mute)}.c .v{font-size:19px;font-weight:700}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}th,td{border-bottom:1px solid var(--line);padding:6px 7px;text-align:right;white-space:nowrap}
+th{color:var(--mute);font-weight:500}.l{text-align:left}.up{color:var(--up)}.dn{color:var(--dn)}.mu{color:var(--mute)}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;padding:3px 9px;font-size:12.5px;cursor:pointer}
+.tag{border-radius:5px;padding:0 6px;font-size:11.5px;background:var(--card);border:1px solid var(--line)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:760px){.cards{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<h1>热点雷达 · 模拟买入</h1><div class="sub"><a href="./">← 回到看板</a> · 买的是"主题篮子"：主题里的股票等权、共 1 万美元，按收盘价算</div>
+
+<h2>我的模拟</h2>
+<div class="note">在看板的主题卡片上按「模拟买入这个主题 $1万」。按那天收盘价买入；之后每个交易日按篮子收盘涨跌判断 −5% 止损 / +20% 止盈（按你的纪律）。同时显示"所有主题平均"同期涨跌，看是不是真的选对了主题。数据存在这台设备的浏览器里。</div>
+<div class="cards" id="mc"></div>
+<div class="tw"><table id="mine"></table></div>
+<div><button class="btn" id="exp">导出</button> <button class="btn" id="imp">导入</button> <button class="btn" id="clr">清空</button><input type="file" id="impf" accept=".json" style="display:none"></div>
+
+<h2>规则自动模拟 <span class="sub" id="since"></span></h2>
+<div class="note">每个交易日自动买入当天所有<b>"消息和资金共振"</b>的主题，各 1 万美元，两种玩法同时记账。"超额"= 篮子涨跌 − 同期所有主题平均。历史检验里这个信号只在大盘上升趋势有效，所以按买入那天的大盘趋势分开统计。至少攒 2–3 个月再看。</div>
+<div class="grid2" id="rules"></div>
+<h3 style="font-size:14px;margin:14px 0 4px">持有中</h3><div class="tw"><table id="aopen"></table></div>
+<h3 style="font-size:14px;margin:14px 0 4px">最近平仓</h3><div class="tw"><table id="aclosed"></table></div>
+</div>
+<script>
+const $ = s => document.querySelector(s), KEY = "radar-sim-v1";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pct = v => v == null ? "—" : (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+const cls = v => v == null ? "mu" : v >= 0 ? "up" : "dn";
+const usd = v => v == null ? "—" : (v >= 0 ? "+" : "−") + "$" + Math.abs(Math.round(v)).toLocaleString();
+let S = {orders: []}; try { S = JSON.parse(localStorage.getItem(KEY) || "") || S; } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const get = u => fetch(u + "?v=" + Date.now(), {cache: "no-store"}).then(r => { if (!r.ok) throw r.status; return r.json(); });
+
+function bret(PX, tk, i0, i) {
+  const v = tk.map(t => { const a = (PX.close[t] || [])[i0], b = (PX.close[t] || [])[i]; return a && b ? b / a - 1 : null; }).filter(x => x != null);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+function avgAll(PX, i0, i) {
+  const v = Object.values(PX.themes).map(th => bret(PX, th.tickers, i0, i)).filter(x => x != null);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+function evalO(PX, o) {
+  const i0 = PX.dates.indexOf(o.date), th = PX.themes[o.id];
+  if (i0 < 0 || !th) return {st: "无数据", r: null};
+  let r = 0, d = o.date, n = 0;
+  for (let i = i0 + 1; i < PX.dates.length; i++) {
+    if (o.closed && PX.dates[i] > o.closed.date) break;
+    const x = bret(PX, th.tickers, i0, i); if (x == null) continue; n++; r = x; d = PX.dates[i];
+    if (o.stop != null && x <= o.stop / 100) return {st: "止损", r: x, d, n, b: avgAll(PX, i0, i)};
+    if (o.take != null && x >= o.take / 100) return {st: "止盈", r: x, d, n, b: avgAll(PX, i0, i)};
+  }
+  const b = avgAll(PX, i0, PX.dates.indexOf(d));
+  return {st: o.closed ? "手动平仓" : "持有", r, d, n, b};
+}
+async function mine() {
+  let PX; try { PX = await get("px.json"); } catch (e) { $("#mine").innerHTML = "<tr><td class='l mu'>价格数据还没生成（下一次雷达运行后就有）。</td></tr>"; return; }
+  const rows = S.orders.map(o => ({o, x: evalO(PX, o)}));
+  const op = rows.filter(z => z.x.st === "持有"), cl = rows.filter(z => !["持有", "无数据"].includes(z.x.st));
+  const sum = a => a.reduce((s, z) => s + (z.x.r || 0) * z.o.amt, 0);
+  const ex = cl.filter(z => z.x.b != null), wins = cl.filter(z => z.x.r > 0).length;
+  $("#mc").innerHTML = [["持有", op.length + " 个主题"], ["浮动盈亏", `<span class="${cls(sum(op))}">${usd(sum(op))}</span>`],
+    ["已实现", `<span class="${cls(sum(cl))}">${usd(sum(cl))}</span>`],
+    ["胜率 / 跑赢平均", cl.length ? `${Math.round(100 * wins / cl.length)}% / ${ex.length ? Math.round(100 * ex.filter(z => z.x.r > z.x.b).length / ex.length) + "%" : "—"}` : "—"]]
+    .map(([k, v]) => `<div class="c"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+  $("#mine").innerHTML = rows.length ? `<tr><th class="l">主题</th><th>买入日</th><th>状态</th><th>到</th><th>篮子涨跌</th><th>所有主题平均</th><th>超额</th><th>盈亏</th><th></th></tr>` +
+    rows.map(z => `<tr><td class="l"><b>${esc(z.o.name)}</b></td><td>${z.o.date}</td><td><span class="tag">${z.x.st}</span></td><td>${z.x.d || "—"}</td>
+    <td class="${cls(z.x.r)}">${pct(z.x.r)}</td><td class="mu">${pct(z.x.b)}</td><td class="${cls(z.x.b == null ? null : z.x.r - z.x.b)}">${z.x.b == null ? "—" : pct(z.x.r - z.x.b)}</td>
+    <td class="${cls(z.x.r)}">${usd((z.x.r || 0) * z.o.amt)}</td>
+    <td>${z.x.st === "持有" ? `<button class="btn" data-c="${z.o.oid}">平仓</button> ` : ""}<button class="btn" data-d="${z.o.oid}">删除</button></td></tr>`).join("")
+    : "<tr><td class='l mu'>还没有模拟。到看板的主题卡片上点「模拟买入这个主题 $1万」。</td></tr>";
+  document.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { if (confirm("删除这笔？")) { S.orders = S.orders.filter(o => o.oid !== b.dataset.d); save(); mine(); } });
+  document.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { const z = rows.find(y => y.o.oid === b.dataset.c); z.o.closed = {date: z.x.d}; save(); mine(); });
+}
+async function auto() {
+  let P; try { P = await get("paper.json"); } catch (e) { $("#rules").innerHTML = "<div class='mu'>还没有自动模拟数据。</div>"; return; }
+  $("#since").textContent = P.since ? "· 从 " + P.since + " 开始" : "";
+  const T = {all: "全部", up: "大盘上升时买的", down: "大盘下跌时买的"};
+  $("#rules").innerHTML = ["A", "B"].map(r => `<div><b>玩法 ${r}</b> <span class="sub">${esc(P.rules[r])}</span><div class="tw"><table>
+    <tr><th class="l"></th><th>持有</th><th>已平仓</th><th>平均涨跌</th><th>平均超额</th><th>胜率</th><th>跑赢平均</th></tr>${
+    ["all", "up", "down"].map(t => { const s = P.summary[r + "_" + t] || {}; return `<tr><td class="l">${T[t]}</td><td>${s.open ?? 0}</td><td>${s.closed ?? 0}</td>
+    <td class="${cls(s.avg)}">${s.avg == null ? "—" : (s.avg >= 0 ? "+" : "") + s.avg + "%"}</td><td class="${cls(s.avg_excess)}">${s.avg_excess == null ? "—" : (s.avg_excess >= 0 ? "+" : "") + s.avg_excess + "%"}</td>
+    <td>${s.win == null ? "—" : s.win + "%"}</td><td>${s.win_excess == null ? "—" : s.win_excess + "%"}</td></tr>`; }).join("")}</table></div></div>`).join("");
+  const row = p => { const r = p.exit ?? p.last; return `<tr><td>${p.rule}</td><td class="l"><b>${esc(p.name)}</b></td><td>${p.date}</td><td>${p.trend_up ? "上升" : "下跌"}</td>
+    <td>${p.exit_date || p.last_date || "—"}</td><td>${p.why ? `<span class="tag">${p.why}</span>` : p.days ?? 0}</td><td class="${cls(r)}">${pct(r)}</td><td class="${cls(p.excess)}">${pct(p.excess)}</td></tr>`; };
+  const hd = `<tr><th>玩法</th><th class="l">主题</th><th>买入日</th><th>当时大盘</th><th>到</th><th>原因/天数</th><th>涨跌</th><th>超额</th></tr>`;
+  $("#aopen").innerHTML = P.open.length ? hd + P.open.map(row).join("") : "<tr><td class='l mu'>目前没有持有。</td></tr>";
+  $("#aclosed").innerHTML = P.closed.length ? hd + P.closed.slice(-40).reverse().map(row).join("") : "<tr><td class='l mu'>还没有平仓（玩法 A 买入 10 个交易日后第一次卖出）。</td></tr>";
+}
+$("#exp").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], {type: "application/json"})); a.download = "热点雷达模拟.json"; a.click(); };
+$("#imp").onclick = () => $("#impf").click();
+$("#impf").onchange = e => { const f = e.target.files[0]; f && f.text().then(t => { try { const x = JSON.parse(t); if (x.orders) { S = x; save(); mine(); } } catch (err) { alert("文件格式不对"); } }); };
+$("#clr").onclick = () => { if (confirm("清空全部？")) { S = {orders: []}; save(); mine(); } };
+mine(); auto();
+</script></body></html>
